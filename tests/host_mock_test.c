@@ -1979,6 +1979,96 @@ static void test_key_service(void) {
     assert(s5_key_has_active_hooks() == 0);
 }
 
+static void test_plg_mgr_sd_toggle(void) {
+    vsd_reset();
+    s5_ui_init();
+    memset(&g_plugin_ledger, 0, sizeof(g_plugin_ledger));
+    g_plugin_ledger.list_found   = 1u;
+    g_plugin_ledger.list_drive   = 0u;
+    g_plugin_ledger.listed_count = 2u;
+    g_plugin_ledger.loaded_count = 2u;
+    strcpy(g_plugin_ledger.records[0].name, "lut17.s5p");
+    g_plugin_ledger.records[0].status = S5_PLG_OK;
+    g_plugin_ledger.records[0].payload_size = 56000u;
+    strcpy(g_plugin_ledger.records[1].name, "v_patch.s5p");
+    g_plugin_ledger.records[1].status = S5_PLG_OK;
+    g_plugin_ledger.records[1].payload_size = 9440u;
+
+    /* Seed A:\MODS with 5 .s5p files (2 enabled, 3 disabled) + LIST.TXT */
+    assert(s5_file_write_all("A:\\MODS\\LIST.TXT", "lut17.s5p\nv_patch.s5p\n", 22u) == S5_OK);
+    assert(s5_file_write_all("A:\\MODS\\LUT17.S5P", "S5P1", 4u) == S5_OK);
+    assert(s5_file_write_all("A:\\MODS\\V_PATCH.S5P", "S5P1", 4u) == S5_OK);
+    assert(s5_file_write_all("A:\\MODS\\WFM.S5P", "S5P1XXXX", 8u) == S5_OK);
+    assert(s5_file_write_all("A:\\MODS\\SPKTR.S5P", "S5P1YYYY", 8u) == S5_OK);
+    assert(s5_file_write_all("A:\\MODS\\MP4L.S5P", "S5P1ZZZZ", 8u) == S5_OK);
+
+    s5_ui_finalize_boot();
+    s5_ui_open(S5_UI_PAGE_ROOT);
+
+    /* Focus is on "全局设置" -> "插件列表": 5 rows discovered (lut17, v_patch, mp4l, spktr, wfm)! */
+    S5UiHandle ids[16];
+    uint32_t cnt = s5_ui_collect_visible_items(s5_ui_get_current_page(), ids, 16u);
+    assert(cnt == 5u);
+    assert(strcmp(s5_ui_get_item_spec(ids[0])->label, "lut17.s5p") == 0);
+    assert(strcmp(s5_ui_get_item_spec(ids[1])->label, "v_patch.s5p") == 0);
+    assert(strcmp(s5_ui_get_item_spec(ids[2])->label, "mp4l.s5p") == 0);
+    assert(strcmp(s5_ui_get_item_spec(ids[3])->label, "spktr.s5p") == 0);
+    assert(strcmp(s5_ui_get_item_spec(ids[4])->label, "wfm.s5p") == 0);
+
+    /* Enter LIST column */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> L2 */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> LIST (cursor=0: lut17.s5p) */
+
+    /* Move down to mp4l.s5p (idx 2): enabling MUST be blocked while v_patch.s5p is enabled */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* open dialog for mp4l.s5p */
+    assert(s5_ui_is_dialog_open() == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* focus "启用插件" */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* confirm -> blocked by mutual exclusion */
+    char vbuf[64];
+    int active = 0;
+    s5_ui_format_item_value(ids[2], vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "未启用") == 0 && active == 0);
+
+    /* Move down to wfm.s5p (idx 4) and ENABLE it -> must write A:\MODS\LIST.TXT & LIST.BAK! */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* spktr */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* wfm */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    s5_ui_format_item_value(ids[4], vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "待启用(重启)") == 0 && active == 1);
+
+    char list_buf[512];
+    uint32_t list_len = 0u;
+    assert(s5_file_read_all("A:\\MODS\\LIST.TXT", list_buf, sizeof(list_buf) - 1u, &list_len) == S5_OK);
+    list_buf[list_len] = '\0';
+    assert(strstr(list_buf, "\nwfm.s5p\n") != NULL);
+    assert(strstr(list_buf, "\n# spktr.s5p\n") != NULL);
+    assert(s5_file_read_all("A:\\MODS\\LIST.BAK", list_buf, sizeof(list_buf) - 1u, &list_len) == S5_OK);
+
+    /* Move back to lut17.s5p (idx 0) and DISABLE it -> then spktr.s5p (idx 3) CAN be enabled! */
+    for (int k = 0; k < 4; ++k) assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    s5_ui_format_item_value(ids[0], vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "待停用(重启)") == 0 && active == 0);
+
+    for (int k = 0; k < 3; ++k) assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    s5_ui_format_item_value(ids[3], vbuf, sizeof(vbuf), &active);
+    assert(strcmp(vbuf, "待启用(重启)") == 0 && active == 1);
+
+    assert(s5_file_read_all("A:\\MODS\\LIST.TXT", list_buf, sizeof(list_buf) - 1u, &list_len) == S5_OK);
+    list_buf[list_len] = '\0';
+    assert(strstr(list_buf, "\n# lut17.s5p\n") != NULL);
+    assert(strstr(list_buf, "\nspktr.s5p\n") != NULL);
+}
+
 int main(void) {
     test_hook_engine();
     test_ui_framework();
@@ -1988,6 +2078,7 @@ int main(void) {
     test_photo_pipeline_sdk();
     test_dir_list();
     test_key_service();
-    printf("[PASS] Tier 1 Host Tests: Hook Engine (19/19, ABC*->AC*->C*, -7, -2) + UI Framework + KV A/B Store + DevLink PTP + Managed DRAM Heap + Photo Pipeline SDK + s5_dir_list + s5_key\n");
+    test_plg_mgr_sd_toggle();
+    printf("[PASS] Tier 1 Host Tests: Hook Engine (19/19, ABC*->AC*->C*, -7, -2) + UI Framework + KV A/B Store + DevLink PTP + Managed DRAM Heap + Photo Pipeline SDK + s5_dir_list + s5_key + In-Camera Plugin Toggle\n");
     return 0;
 }

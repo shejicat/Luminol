@@ -1511,55 +1511,335 @@ static void ui_sys_fmt_global_summary(void *ctx, char *buf, uint32_t max_len) {
     ui_strcat_lim(buf, " 个插件", max_len);
 }
 
+/* ============================================================================
+ * Built-In SD Card Plugin Manager ("全局设置 -> 插件列表")
+ *
+ * Scans A:\MODS (fallback B:\MODS) via native s5_dir_list() at boot finalize
+ * so every .s5p placed on the SD card appears directly in the camera UI and
+ * can be enabled/disabled in 1 click without manually editing LIST.TXT.
+ * ============================================================================ */
+#define S5_PLG_MGR_MAX  32u
+
+typedef struct {
+    char     name[S5_PLUGIN_NAME_MAX]; /* lowercase e.g. "wfm.s5p" */
+    uint32_t file_size;                /* SD file size if seen on disk */
+    int16_t  ledger_idx;               /* index in g_plugin_ledger.records[], or -1 */
+    uint8_t  in_list;                  /* 1 = enabled in LIST.TXT, 0 = disabled */
+    uint8_t  boot_in_list;             /* 1 = was listed at boot */
+    uint8_t  on_disk;                  /* 1 = present in MODS\ directory */
+    uint8_t  pad[3];
+} S5PlgMgrEntry;
+
+static S5PlgMgrEntry s_plg_mgr[S5_PLG_MGR_MAX];
+static uint32_t      s_plg_mgr_cnt   = 0u;
+static uint8_t       s_plg_mgr_drive = 0u; /* 0 = A:, 1 = B: */
+static char          s_plg_list_out[2048];
+static char          s_plg_list_chk[2048];
+
+static char ui_ascii_lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static int ui_streq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (ui_ascii_lower(*a) != ui_ascii_lower(*b))
+            return 0;
+        a++;
+        b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+static int ui_strcmp_ci(const char *a, const char *b) {
+    while (*a && *b) {
+        char ca = ui_ascii_lower(*a);
+        char cb = ui_ascii_lower(*b);
+        if (ca != cb) return (int)(unsigned char)ca - (int)(unsigned char)cb;
+        a++;
+        b++;
+    }
+    return (int)(unsigned char)ui_ascii_lower(*a) - (int)(unsigned char)ui_ascii_lower(*b);
+}
+
+static int ui_is_s5p_filename(const char *name) {
+    if (!name) return 0;
+    uint32_t len = 0u;
+    while (name[len] && len < S5_PLUGIN_NAME_MAX) len++;
+    if (len < 5u || len > 12u) return 0; /* FAT32 8.3: 1..8 stem + ".s5p" */
+    if (name[len - 4u] != '.' ||
+        ui_ascii_lower(name[len - 3u]) != 's' ||
+        name[len - 2u] != '5' ||
+        ui_ascii_lower(name[len - 1u]) != 'p') {
+        return 0;
+    }
+    return 1;
+}
+
+static void ui_copy_lower(char *dst, const char *src, uint32_t cap) {
+    uint32_t i = 0u;
+    if (!dst || cap == 0u) return;
+    if (src) {
+        while (src[i] && i + 1u < cap) {
+            dst[i] = ui_ascii_lower(src[i]);
+            i++;
+        }
+    }
+    dst[i] = '\0';
+}
+
+static int ui_plg_dir_cb(const S5DirEntry *e, void *ctx) {
+    (void)ctx;
+    if (!e || (e->attr & S5_DIR_ATTR_DIR) != 0u)
+        return 1;
+    if (!ui_is_s5p_filename(e->name))
+        return 1;
+
+    for (uint32_t i = 0u; i < s_plg_mgr_cnt; ++i) {
+        if (ui_streq_ci(s_plg_mgr[i].name, e->name)) {
+            s_plg_mgr[i].on_disk   = 1u;
+            s_plg_mgr[i].file_size = (uint32_t)e->size;
+            return 1;
+        }
+    }
+    if (s_plg_mgr_cnt < S5_PLG_MGR_MAX) {
+        S5PlgMgrEntry *ent = &s_plg_mgr[s_plg_mgr_cnt++];
+        ui_copy_lower(ent->name, e->name, sizeof(ent->name));
+        ent->file_size    = (uint32_t)e->size;
+        ent->ledger_idx   = -1;
+        ent->in_list      = 0u;
+        ent->boot_in_list = 0u;
+        ent->on_disk      = 1u;
+    }
+    return 1;
+}
+
+static void ui_plg_mgr_scan_boot(void) {
+    s_plg_mgr_cnt   = 0u;
+    s_plg_mgr_drive = g_plugin_ledger.list_found ? g_plugin_ledger.list_drive : 0u;
+
+    /* 1. Seed enabled/listed plugins in exact LIST.TXT boot order */
+    for (uint32_t i = 0u; i < g_plugin_ledger.listed_count && i < S5_PLUGIN_MAX_COUNT; ++i) {
+        if (s_plg_mgr_cnt >= S5_PLG_MGR_MAX) break;
+        S5PlgMgrEntry *ent = &s_plg_mgr[s_plg_mgr_cnt++];
+        ui_strcpy_lim(ent->name, g_plugin_ledger.records[i].name, sizeof(ent->name));
+        ent->file_size    = 0u;
+        ent->ledger_idx   = (int16_t)i;
+        ent->in_list      = 1u;
+        ent->boot_in_list = 1u;
+        ent->on_disk      = 0u;
+    }
+
+    uint32_t boot_cnt = s_plg_mgr_cnt;
+
+    /* 2. Auto-discover all .s5p plugins sitting in A:\MODS (or B:\MODS) */
+    const char *primary_dir = s_plg_mgr_drive ? "B:\\MODS" : "A:\\MODS";
+    int n = s5_dir_list(primary_dir, ui_plg_dir_cb, 0);
+    if (!g_plugin_ledger.list_found && n <= 0) {
+        int nb = s5_dir_list("B:\\MODS", ui_plg_dir_cb, 0);
+        if (nb > 0)
+            s_plg_mgr_drive = 1u;
+    }
+
+    /* 3. Sort newly discovered disabled plugins alphabetically below enabled ones */
+    for (uint32_t i = boot_cnt; i + 1u < s_plg_mgr_cnt; ++i) {
+        for (uint32_t j = i + 1u; j < s_plg_mgr_cnt; ++j) {
+            if (ui_strcmp_ci(s_plg_mgr[i].name, s_plg_mgr[j].name) > 0) {
+                S5PlgMgrEntry tmp = s_plg_mgr[i];
+                s_plg_mgr[i] = s_plg_mgr[j];
+                s_plg_mgr[j] = tmp;
+            }
+        }
+    }
+}
+
+static int ui_plg_mgr_is_enabled_name(const char *name) {
+    for (uint32_t i = 0u; i < s_plg_mgr_cnt; ++i) {
+        if (s_plg_mgr[i].in_list && ui_streq_ci(s_plg_mgr[i].name, name))
+            return 1;
+    }
+    return 0;
+}
+
+static int ui_plg_mgr_save_list(void) {
+    const char *list_path = s_plg_mgr_drive ? "B:\\MODS\\LIST.TXT" : "A:\\MODS\\LIST.TXT";
+    const char *bak_path  = s_plg_mgr_drive ? "B:\\MODS\\LIST.BAK" : "A:\\MODS\\LIST.BAK";
+
+    /* 1. Best-effort backup of existing LIST.TXT -> LIST.BAK */
+    uint32_t old_len = 0u;
+    if (s5_file_read_all(list_path, s_plg_list_chk, (uint32_t)sizeof(s_plg_list_chk) - 1u, &old_len) == S5_OK &&
+        old_len > 0u) {
+        (void)s5_file_write_all(bak_path, s_plg_list_chk, old_len);
+    }
+
+    /* 2. Serialize enabled plugins first (exact hook order), then disabled as # comments */
+    s_plg_list_out[0] = '\0';
+    ui_strcat_lim(s_plg_list_out,
+                  "# Luminol explicit plugin load list (strict FAT32 8.3)\n"
+                  "# Managed by in-camera Global Settings -> Plugin List\n",
+                  sizeof(s_plg_list_out));
+    for (uint32_t i = 0u; i < s_plg_mgr_cnt; ++i) {
+        if (!s_plg_mgr[i].in_list) continue;
+        ui_strcat_lim(s_plg_list_out, s_plg_mgr[i].name, sizeof(s_plg_list_out));
+        ui_strcat_lim(s_plg_list_out, "\n", sizeof(s_plg_list_out));
+    }
+    for (uint32_t i = 0u; i < s_plg_mgr_cnt; ++i) {
+        if (s_plg_mgr[i].in_list) continue;
+        ui_strcat_lim(s_plg_list_out, "# ", sizeof(s_plg_list_out));
+        ui_strcat_lim(s_plg_list_out, s_plg_mgr[i].name, sizeof(s_plg_list_out));
+        ui_strcat_lim(s_plg_list_out, "\n", sizeof(s_plg_list_out));
+    }
+
+    uint32_t out_len = 0u;
+    while (s_plg_list_out[out_len]) out_len++;
+
+    if (s5_file_write_all(list_path, s_plg_list_out, out_len) != S5_OK)
+        return -1;
+
+    /* 3. Read-back byte-for-byte integrity verification */
+    uint32_t chk_len = 0u;
+    if (s5_file_read_all(list_path, s_plg_list_chk, (uint32_t)sizeof(s_plg_list_chk), &chk_len) != S5_OK ||
+        chk_len != out_len) {
+        return -2;
+    }
+    for (uint32_t i = 0u; i < out_len; ++i) {
+        if (s_plg_list_chk[i] != s_plg_list_out[i])
+            return -3;
+    }
+    return 0;
+}
+
 static int32_t ui_sys_get_plg_ok(void *ctx) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    return (rec && rec->status == S5_PLG_OK) ? 1 : 0;
+    const S5PlgMgrEntry *ent = (const S5PlgMgrEntry *)ctx;
+    if (!ent || !ent->in_list) return 0;
+    if (ent->boot_in_list && ent->ledger_idx >= 0 &&
+        (uint32_t)ent->ledger_idx < g_plugin_ledger.listed_count) {
+        return (g_plugin_ledger.records[ent->ledger_idx].status == S5_PLG_OK) ? 1 : 0;
+    }
+    return 1;
 }
 
 static void ui_sys_fmt_plg_status(void *ctx, char *buf, uint32_t max_len) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    ui_strcpy_lim(buf, rec ? ui_plg_status_text(rec->status) : "未知", max_len);
+    const S5PlgMgrEntry *ent = (const S5PlgMgrEntry *)ctx;
+    if (!ent) {
+        ui_strcpy_lim(buf, "未知", max_len);
+        return;
+    }
+    if (ent->in_list && ent->boot_in_list) {
+        if (ent->ledger_idx >= 0 && (uint32_t)ent->ledger_idx < g_plugin_ledger.listed_count)
+            ui_strcpy_lim(buf, ui_plg_status_text(g_plugin_ledger.records[ent->ledger_idx].status), max_len);
+        else
+            ui_strcpy_lim(buf, "已启用", max_len);
+    } else if (ent->in_list && !ent->boot_in_list) {
+        ui_strcpy_lim(buf, "待启用(重启)", max_len);
+    } else if (!ent->in_list && ent->boot_in_list) {
+        ui_strcpy_lim(buf, "待停用(重启)", max_len);
+    } else {
+        ui_strcpy_lim(buf, "未启用", max_len);
+    }
 }
 
 static void ui_sys_fmt_no_plg(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
-    ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "清单为空" : "无 LIST.TXT", max_len);
+    ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "清单为空" : "MODS\\无插件", max_len);
+}
+
+static void ui_sys_on_plg_toggle_cb(void *ctx, int32_t btn_idx) {
+    S5PlgMgrEntry *ent = (S5PlgMgrEntry *)ctx;
+    if (!ent || btn_idx != 1)
+        return;
+
+    uint8_t prev = ent->in_list;
+    if (!prev) {
+        /* Guard 1: max 16 simultaneously enabled plugins */
+        uint32_t enabled_cnt = 0u;
+        for (uint32_t i = 0u; i < s_plg_mgr_cnt; ++i) {
+            if (s_plg_mgr[i].in_list) enabled_cnt++;
+        }
+        if (enabled_cnt >= S5_PLUGIN_MAX_COUNT) {
+            s5_ui_toast("已达16个上限，请先停用其他插件", 1800u);
+            return;
+        }
+        /* Guard 2: known mutually exclusive plugin pairs */
+        if ((ui_streq_ci(ent->name, "spktr.s5p") && ui_plg_mgr_is_enabled_name("lut17.s5p")) ||
+            (ui_streq_ci(ent->name, "lut17.s5p") && ui_plg_mgr_is_enabled_name("spktr.s5p"))) {
+            s5_ui_toast("lut17 与 spktr 互斥，请先停用对方", 1800u);
+            return;
+        }
+        if ((ui_streq_ci(ent->name, "mp4l.s5p") && ui_plg_mgr_is_enabled_name("v_patch.s5p")) ||
+            (ui_streq_ci(ent->name, "v_patch.s5p") && ui_plg_mgr_is_enabled_name("mp4l.s5p"))) {
+            s5_ui_toast("v_patch 已内置 mp4l，请勿同时启用", 1800u);
+            return;
+        }
+        ent->in_list = 1u;
+    } else {
+        ent->in_list = 0u;
+    }
+
+    if (ui_plg_mgr_save_list() != 0) {
+        ent->in_list = prev;
+        s5_ui_toast("写入 LIST.TXT 失败，请检查 SD 卡", 1800u);
+        return;
+    }
+
+    s5_ui_invalidate();
+    if (ent->in_list == ent->boot_in_list)
+        s5_ui_toast("已恢复开机状态并更新 LIST.TXT", 1500u);
+    else if (ent->in_list)
+        s5_ui_toast("已启用并写入 LIST.TXT，重启生效", 1800u);
+    else
+        s5_ui_toast("已停用并写入 LIST.TXT，重启生效", 1800u);
 }
 
 static void ui_sys_on_plg_detail(void *ctx) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    if (!rec) return;
+    S5PlgMgrEntry *ent = (S5PlgMgrEntry *)ctx;
+    if (!ent) return;
 
     char nbuf[16];
+    char st_txt[24];
+    ui_sys_fmt_plg_status(ent, st_txt, sizeof(st_txt));
+
     s_plg_dlg_msg[0] = '\0';
     ui_strcat_lim(s_plg_dlg_msg, "状态: ", sizeof(s_plg_dlg_msg));
-    ui_strcat_lim(s_plg_dlg_msg, ui_plg_status_text(rec->status), sizeof(s_plg_dlg_msg));
+    ui_strcat_lim(s_plg_dlg_msg, st_txt, sizeof(s_plg_dlg_msg));
 
-    if (rec->status == S5_PLG_OK) {
-        ui_strcat_lim(s_plg_dlg_msg, "\n代码: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->payload_size);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, " B  数据: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->bss_size);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, " B\n基址: ", sizeof(s_plg_dlg_msg));
-        ui_append_hex8(s_plg_dlg_msg, sizeof(s_plg_dlg_msg), rec->load_base);
+    if (ent->ledger_idx >= 0 && (uint32_t)ent->ledger_idx < g_plugin_ledger.listed_count) {
+        const S5PluginRecord *rec = &g_plugin_ledger.records[ent->ledger_idx];
+        if (rec->status == S5_PLG_OK) {
+            ui_strcat_lim(s_plg_dlg_msg, "\n代码: ", sizeof(s_plg_dlg_msg));
+            ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->payload_size);
+            ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
+            ui_strcat_lim(s_plg_dlg_msg, " B  数据: ", sizeof(s_plg_dlg_msg));
+            ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->bss_size);
+            ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
+            ui_strcat_lim(s_plg_dlg_msg, " B\n基址: ", sizeof(s_plg_dlg_msg));
+            ui_append_hex8(s_plg_dlg_msg, sizeof(s_plg_dlg_msg), rec->load_base);
+        } else {
+            ui_strcat_lim(s_plg_dlg_msg, "\n错误码: ", sizeof(s_plg_dlg_msg));
+            ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->status);
+            ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
+            ui_strcat_lim(s_plg_dlg_msg, "  返回: ", sizeof(s_plg_dlg_msg));
+            ui_fmt_int(nbuf, sizeof(nbuf), rec->init_rc);
+            ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
+            ui_strcat_lim(s_plg_dlg_msg, "\n可停用插件或检查 SD 卡文件", sizeof(s_plg_dlg_msg));
+        }
     } else {
-        ui_strcat_lim(s_plg_dlg_msg, "\n错误码: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->status);
+        ui_strcat_lim(s_plg_dlg_msg, "\n文件大小: ", sizeof(s_plg_dlg_msg));
+        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)ent->file_size);
         ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, "  返回: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), rec->init_rc);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, "\n请检查 MODS\\LIST.TXT", sizeof(s_plg_dlg_msg));
+        ui_strcat_lim(s_plg_dlg_msg, " B (SD卡 MODS\\)\n切换后自动写入 LIST.TXT，重启生效", sizeof(s_plg_dlg_msg));
     }
 
     S5UiDialogSpec dlg;
     uint8_t *dp = (uint8_t *)&dlg;
     for (uint32_t i = 0u; i < sizeof(dlg); ++i) dp[i] = 0u;
-    dlg.title    = rec->name;
-    dlg.message  = s_plg_dlg_msg;
-    dlg.btn_left = "确定";
+    dlg.title       = ent->name;
+    dlg.message     = s_plg_dlg_msg;
+    dlg.btn_left    = "返回";
+    dlg.btn_right   = ent->in_list ? "停用插件" : "启用插件";
+    dlg.default_btn = 0u;
+    dlg.ctx         = ent;
+    dlg.on_result   = ui_sys_on_plg_toggle_cb;
     (void)s5_ui_show_dialog(&dlg);
 }
 
@@ -1753,34 +2033,35 @@ void s5_ui_finalize_boot(void) {
     s5_ui_set_loading_owner(-1);
 
     /* Built-in Left-Rail L1 Tab: "全局设置"
-     *   - L2 Tab 1: "插件列表" (lists every enabled/listed plugin in LIST.TXT; SET pops detail dialog)
+     *   - L2 Tab 1: "插件列表" (auto-scans A:\MODS + LIST.TXT; SET opens detail & enable/disable dialog)
      *   - L2 Tab 2: "配置管理" (save config / reset defaults / plugin count summary)
      * Each plugin independently decides whether to create L1-only tabs, L1+L2 tabs, or no UI at all. */
+    ui_plg_mgr_scan_boot();
     S5UiHandle l1_global = s5_ui_add_l1_tab("全局设置", S5_UI_FOURCC_SYS);
     if (l1_global >= 0) {
         S5UiHandle l2_plgs = s5_ui_add_l2_tab(l1_global, "插件列表");
         if (l2_plgs >= 0) {
-            if (g_plugin_ledger.listed_count == 0u) {
+            if (s_plg_mgr_cnt == 0u) {
                 static const S5UiItemSpec no_plg = {
                     .plugin_fourcc = S5_UI_FOURCC_SYS,
                     .item_id       = 0xF100u,
                     .kind          = S5_UI_INFO,
-                    .label         = "当前无已启用插件",
+                    .label         = "SD卡未发现插件",
                     .format_val    = ui_sys_fmt_no_plg,
                 };
                 (void)s5_ui_register_item(l2_plgs, &no_plg);
             } else {
-                for (uint32_t i = 0u; i < g_plugin_ledger.listed_count && i < S5_PLUGIN_MAX_COUNT; ++i) {
-                    S5PluginRecord *rec = &g_plugin_ledger.records[i];
+                for (uint32_t i = 0u; i < s_plg_mgr_cnt && i < S5_PLG_MGR_MAX; ++i) {
+                    S5PlgMgrEntry *ent = &s_plg_mgr[i];
                     S5UiItemSpec plg_row;
                     uint8_t *rp = (uint8_t *)&plg_row;
                     for (uint32_t k = 0u; k < sizeof(plg_row); ++k) rp[k] = 0u;
                     plg_row.plugin_fourcc = S5_UI_FOURCC_SYS;
                     plg_row.item_id       = (uint16_t)(0xF100u + i);
                     plg_row.kind          = S5_UI_ACTION;
-                    plg_row.flags         = (rec->status == S5_PLG_OK) ? S5_UI_FLAG_HIGHLIGHT_ON : S5_UI_FLAG_NONE;
-                    plg_row.label         = rec->name;
-                    plg_row.ctx           = (void *)rec;
+                    plg_row.flags         = S5_UI_FLAG_HIGHLIGHT_ON;
+                    plg_row.label         = ent->name;
+                    plg_row.ctx           = (void *)ent;
                     plg_row.get_val       = ui_sys_get_plg_ok;
                     plg_row.format_val    = ui_sys_fmt_plg_status;
                     plg_row.on_action     = ui_sys_on_plg_detail;
@@ -2322,6 +2603,8 @@ void s5_ui_init(void) {
     s_loading_owner = -1;
     s_last_commit_ms = 0u;
     s_ui_cb_depth = 0u;
+    s_plg_mgr_cnt = 0u;
+    s_plg_mgr_drive = 0u;
 #ifndef S5_HOST_TEST
     s_poll_seq = 1u;
     s_last_consumed_seq = 0u;
