@@ -1,0 +1,237 @@
+{
+  "schema": "luminol-store/1",
+  "name": "Luminol 插件商店",
+  "note": "DC-S5 (MC801 V2.90) Luminol .s5p 插件目录。相机端无网络栈,PC 端 lstore.py 负责下载与校验,机身通过 SD 卡装载。",
+  "core": {
+    "abi_major": 2,
+    "core_version": "3.0",
+    "arena_limit": 1298432,
+    "max_plugins": 16
+  },
+  "categories": [
+    {
+      "id": "image",
+      "name": "影像处理",
+      "desc": "直出 LUT、风格化、色彩管线"
+    },
+    {
+      "id": "video",
+      "name": "视频规格",
+      "desc": "码率/格式/录制限制解锁"
+    },
+    {
+      "id": "audio",
+      "name": "声音",
+      "desc": "快门声、对焦提示音"
+    },
+    {
+      "id": "flash",
+      "name": "闪光灯",
+      "desc": "TTL、功率、连拍与预览"
+    },
+    {
+      "id": "media",
+      "name": "媒体格式",
+      "desc": "RAW/HEIF/实况 转换与后台任务"
+    },
+    {
+      "id": "tools",
+      "name": "工具",
+      "desc": "插件商店、诊断与自检"
+    }
+  ],
+  "plugins": [
+    {
+      "id": "lut17",
+      "name": "LUT 直出",
+      "category": "image",
+      "version": "1.1.0",
+      "author": "LumiMod",
+      "file": "lut17.s5p",
+      "size": 28100,
+      "sha256": "5bee214f69351c00b9ed3572046e587ce27932b5eb904718a9e09f70cc044d9f",
+      "crc32": "0xA8F08727",
+      "abi_major": 2,
+      "payload": 26528,
+      "bss": 178812,
+      "desc": "17³/33³ 直出 LUT,CDU 硬件 JPEG Hook + NEON SIMD + 3 核 SMP,取景 ISP 可选同步",
+      "tags": [
+        "LUT",
+        "JPEG",
+        "色彩",
+        "NEON"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 385,
+      "path": "pkg/lut17.s5p"
+    },
+    {
+      "id": "v_patch",
+      "name": "视频规格解锁",
+      "category": "video",
+      "version": "1.0.0",
+      "author": "LumiMod",
+      "file": "v_patch.s5p",
+      "size": 4152,
+      "sha256": "137758b257609d940a098894bb78436a1e49234abd101661d15a37a20f8b47e7",
+      "crc32": "0xA0257D9A",
+      "abi_major": 2,
+      "payload": 3744,
+      "bss": 208,
+      "desc": "6K OG / 5.9K 23.98p 与 4K/C4K 400M ALL-I 解锁,录制时长限制解除,纯 RAM 补丁可完全还原",
+      "tags": [
+        "视频",
+        "解锁",
+        "ALL-I"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 94,
+      "path": "pkg/v_patch.s5p"
+    },
+    {
+      "id": "sfx",
+      "name": "自定义提示音",
+      "category": "audio",
+      "version": "1.0.0",
+      "author": "LumiMod",
+      "file": "sfx.s5p",
+      "size": 5300,
+      "sha256": "6a92397c334be17619aa0920f165fdbd33f6b0af42813ee228be50171a7dcece",
+      "crc32": "0xDCBFC334",
+      "abi_major": 2,
+      "payload": 4736,
+      "bss": 148712,
+      "desc": "28 槽自定义快门声/对焦提示音(WAV),DMA 安全装载,支持一键试听与恢复原厂",
+      "tags": [
+        "音频",
+        "WAV"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 133,
+      "path": "pkg/sfx.s5p"
+    },
+    {
+      "id": "flash",
+      "name": "闪光灯调校",
+      "category": "flash",
+      "version": "1.0.0",
+      "author": "LumiMod",
+      "file": "flash.s5p",
+      "size": 10820,
+      "sha256": "a5804cf1bebddbe1703515ea539a888802f595afa4f75b05c21b342982b07b2c",
+      "crc32": "0xE609E93C",
+      "abi_major": 2,
+      "payload": 9724,
+      "bss": 204,
+      "desc": "闪光灯 4 合 1:TTL v4.5 延迟优化 + FLASH120 兼容 + MBURST v1.4 + Fn2 实时预览",
+      "tags": [
+        "闪光灯",
+        "TTL",
+        "连拍"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 266,
+      "path": "pkg/flash.s5p"
+    },
+    {
+      "id": "fmtfac",
+      "name": "格式工厂",
+      "category": "media",
+      "version": "0.9.2",
+      "author": "LumiMod",
+      "file": "fmtfac.s5p",
+      "size": 50804,
+      "sha256": "e337751b2ddc2d6871ffb095b8c44a8aea3056db9a3da8e60bb4f56c38db3bea",
+      "crc32": "0x1DAB273D",
+      "abi_major": 2,
+      "payload": 47360,
+      "bss": 199392,
+      "desc": "HSP→HEIF、RW2→S5M2、视频→实况 后台转换,Core 1 独立线程 + HUD 进度 + 缩略图预览",
+      "tags": [
+        "格式",
+        "后台",
+        "HEIF",
+        "实况"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 853,
+      "path": "pkg/fmtfac.s5p"
+    },
+    {
+      "id": "neontst",
+      "name": "NEON 自检",
+      "category": "tools",
+      "version": "1.0.0",
+      "author": "LumiMod",
+      "file": "neontst.s5p",
+      "size": 7488,
+      "sha256": "1c10e8e77637ad4a0c270259650121e611a9ae832c3c7fa57c64e1d46c489bde",
+      "crc32": "0xF23112B9",
+      "abi_major": 2,
+      "payload": 6464,
+      "bss": 4796,
+      "desc": "ARMv7-A NEON / VFPv4-D32 15 项指令级自检,逐项落盘 NEON.LOG,崩溃可定位",
+      "tags": [
+        "自检",
+        "NEON",
+        "诊断"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 248,
+      "path": "pkg/neontst.s5p"
+    },
+    {
+      "id": "lstore",
+      "name": "插件商店",
+      "category": "tools",
+      "version": "1.0.0",
+      "author": "LumiMod",
+      "file": "lstore.s5p",
+      "size": 10468,
+      "sha256": "f0a5aefd312b85218d0af7f7626435a05486030a3288039e04f2014ae22cca41",
+      "crc32": "0xE73A4537",
+      "abi_major": 2,
+      "payload": 9428,
+      "bss": 91184,
+      "desc": "本机插件商店:分类浏览、插件详情、冲突检测、一键安装/卸载(离线包由 PC 端 lstore.py 下载)",
+      "tags": [
+        "商店",
+        "工具",
+        "插件管理"
+      ],
+      "conflicts": [],
+      "after": [],
+      "relocs": 252,
+      "path": "pkg/lstore.s5p"
+    },
+    {
+      "id": "mp4l",
+      "name": "MP4 Lite 码率",
+      "category": "video",
+      "version": "1.0.0",
+      "author": "LumiMod",
+      "file": "mp4l.s5p",
+      "desc": "读取机身码率描述符并下调目标码率,不改机身 NVRAM",
+      "tags": [
+        "视频",
+        "码率"
+      ],
+      "conflicts": [],
+      "after": [],
+      "size": 2844,
+      "sha256": "90755e643803f18d21d93f6345e5af3cea63677e702452f31ec44340f0d05ded",
+      "crc32": "0xB5529F8F",
+      "abi_major": 2,
+      "payload": 2464,
+      "bss": 3556,
+      "relocs": 87,
+      "path": "pkg/mp4l.s5p"
+    }
+  ]
+}

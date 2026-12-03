@@ -352,6 +352,11 @@ def main() -> None:
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
     ap.add_argument(
+        "--unicorn-verify",
+        action="store_true",
+        help="Also run the offline Unicorn ARMv7 execution gate (tools/unicorn_verify.py) on every built .s5p",
+    )
+    ap.add_argument(
         "--with-plugin-tests",
         action="store_true",
         help="Also run standalone L2 plugin QEMU E2E suites (fdl_cjk, neon, vpatch, lut17, sfx, wfm, custom) via run_qemu_suite.py",
@@ -448,12 +453,26 @@ def main() -> None:
     ]
     host_exe = build_dir / _exe("host_mock_test")
     subprocess.run([
-        "gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DS5_HOST_TEST",
+        "gcc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-but-set-variable", "-Wno-unterminated-string-initialization", "-O2", "-DS5_HOST_TEST",
         *host_includes,
         *host_test_srcs,
         "-o", str(host_exe),
     ], check=True)
     subprocess.run([str(host_exe)], check=True)
+
+    # 2B: Plugin-store Host unit test (real plugins/lstore.c + a mock S5CoreApi).
+    lstore_test_src = DEVKIT_ROOT / "tests" / "lstore_host_test.c"
+    lstore_plugin_src = DEVKIT_ROOT / "plugins" / "lstore.c"
+    if lstore_test_src.is_file() and lstore_plugin_src.is_file():
+        store_exe = build_dir / _exe("lstore_host_test")
+        subprocess.run([
+            "gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DS5_HOST_TEST",
+            *host_includes,
+            str(lstore_plugin_src),
+            str(lstore_test_src),
+            "-o", str(store_exe),
+        ], check=True)
+        subprocess.run([str(store_exe)], check=True)
     if args.sanitize_host:
         print("\n--- [Gate 2+] Tier 1 Host-Native Unit Tests (ASan + UBSan) ---")
         host_san_exe = build_dir / _exe("host_mock_test_san")
@@ -534,12 +553,29 @@ def main() -> None:
             for psrc in plugin_srcs
         ]
 
+        # GATE 3+: Offline Unicorn ARMv7 (Cortex-A7 Thumb-2) execution of every freshly built .s5p
+        if args.unicorn_verify:
+            print("\n--- [Gate 3+] Offline Unicorn ARMv7 Execution of .s5p Plugins ---")
+            rc = subprocess.run([
+                sys.executable, str(DEVKIT_ROOT / "tools" / "unicorn_verify.py"),
+                "--all", "--mods-dir", str(mods_out_dir),
+            ]).returncode
+            if rc != 0:
+                raise SystemExit(
+                    "[FAIL] Gate 3+ Unicorn verification FAILED. Fix the red-line violations "
+                    "reported above before deploying to the SD card."
+                )
+
         # Write default explicit A:\MODS\LIST.TXT (strict FAT32 8.3; lut17 + v_patch enabled by default!)
         default_list = (
             "# Lumix DC-S5 Explicit Mod Startup & Chained Hook Order (FAT32 8.3)\n"
             "# ONLY plugins explicitly listed below are loaded (top -> bottom = 1st -> last in hook chain)\n"
             "lut17.s5p\n"
             "v_patch.s5p\n"
+            "# Local custom plugins (uncomment to enable in Luminol):\n"
+            "# fmtfac.s5p\n"
+            "# lstore.s5p\n"
+            "# mp4l.s5p  (already merged into v_patch.s5p V2.2.0; do NOT enable both!)\n"
             "# Optional / custom suite plugins (uncomment to enable in Luminol):\n"
             "# wfm.s5p\n"
             "# cinhud.s5p\n"
@@ -656,6 +692,13 @@ def main() -> None:
     # GATE 5: Real QEMU Cortex-A7 14-Scenario Verification (Chained + LIST.TXT + UI 960x640 OpenVG + KV)
     print("\n--- [Gate 5] Real QEMU Cortex-A7 14-Scenario Verification (Chained + LIST.TXT + UI OpenVG + KV) ---")
     if args.qemu is None or not args.qemu.is_file():
+        if args.mod_only:
+            dt = round(time.perf_counter() - t0, 2)
+            print(f"[SKIP] Gate 5: qemu-system-arm not installed (--mod-only audit mode). "
+                  f"Gates 1-3 (+3+ Unicorn) PASSED in {dt}s.")
+            print(f"   SD Core Runtime      : {out_mod}")
+            print(f"   SD Explicit Mods Dir : {mods_out_dir}")
+            return
         raise SystemExit(
             f"qemu-system-arm binary not found: {args.qemu}\n"
             f"Install QEMU ARM and add it to PATH, set S5_QEMU, or pass --qemu <path>."

@@ -65,16 +65,25 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater 防变砖硬门禁*
 如果你想编写自定义 `.s5p` 插件、修改核心运行时与 UI 框架、运行本地 QEMU 虚拟相机测试，或查阅 DC-S5 硬件/固件底层逆向资料，请移步开发者文档体系（采用单一权威源架构，**按需只读对应 1 篇**）：
 
 - **🚀 开发者与 AI Agent 统一入口（推荐先读）**：[`AGENTS.md`](AGENTS.md) — 仓库目录、三层架构、内存简表、8 条红线、构建与测试门禁命令
+- **🤖 本机插件开发权威指南（AI Agent 交接版）**：[`docs/AGENT_PLUGIN_DEV_GUIDE.md`](docs/AGENT_PLUGIN_DEV_GUIDE.md) — 本机已部署工具链路径、S5P1 ABI 门禁、关机清理与按需 Hook 铁律、UI/HUD/持久化实机避坑规范、已验证 V2.90 地址、标准脚手架与自检清单
 - **🤝 贡献者指南与 PR 规范**：[`CONTRIBUTING.md`](CONTRIBUTING.md) — 硬件安全准则、代码与 PR 规范、UI 美观度与易用性、内存防泄漏与 L0–L3 自测清单
 - **🔌 写一个新插件（新手实战）**：[`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) — 零字体依赖编译环境、插件完整模板、UI/弹窗/KV API、SD 目录与错误码
 - **⚡ USB-C PTP 零拔卡热加载与实时调试（DevLink）**：[`docs/DEVLINK_USB_PTP.md`](docs/DEVLINK_USB_PTP.md) — `PC (Tether)` 联机配置、Linux udev 免 `sudo` 规则、`s5_dev.py` 命令速查与 `0x9D01..0x9D0B` 协议规范
 - **🛠️ 核心工程、铁律与领域剧本**：[`docs/DEVKIT_ENGINEERING_GUIDE.md`](docs/DEVKIT_ENGINEERING_GUIDE.md) — 权威内存地图、15 条硬件铁律、Hook/OpenVG/FDL/休眠与关机生命周期、视频/LUT/CDU/NEON 实战与 16 条历史踩坑录
+- **🧭 固件路线评估（官方基座 / 分区替换 / 全量重写）**：[`docs/FIRMWARE_ROUTES.md`](docs/FIRMWARE_ROUTES.md) — 48 分区实测体量、三条路线的成本与风险、推荐顺序
 - **📸 照片处理管线与公共 SDK 指南**：[`docs/PHOTO_PIPELINE_GUIDE.md`](docs/PHOTO_PIPELINE_GUIDE.md) — Still DAG 串行化、CDU 8 槽 LRU 精确一次切片、Live View/回放 AVIO 状态机与 3 核 SMP 零开销 SDK 规范
 - **🎬 6K Open Gate 与 400M ALL-I 视频解锁踩坑总录**：[`docs/VPATCH_OPENGATE_PITFALLS.md`](docs/VPATCH_OPENGATE_PITFALLS.md) — 原地直接写内存架构、6 大实机踩坑根因、4K ALL-I vs 6K HEVC 编码器/VCL 池对比与开发红线
+- **💡 闪光灯四合一优化插件官方指南**：[`docs/FLASH_PLUGIN_GUIDE.md`](docs/FLASH_PLUGIN_GUIDE.md) — `flash.s5p` 最新解耦开关、EVF 120Hz、TTL 高速连拍与参数调校说明
 - **📐 ABI 线格式与系统接口参考**：[`FIRMWARE_FEATURES.md`](FIRMWARE_FEATURES.md) — `S5DK`/`S5P1` 二进制头、`S5CoreApi` 全量 vtable、状态/错误码与内置插件规格
 - **🧪 自动化测试与双层 QEMU 仿真**：[`docs/TESTING_AND_QEMU_GUIDE.md`](docs/TESTING_AND_QEMU_GUIDE.md) · [`qemu/README.md`](qemu/README.md) — L0–L3 验证金字塔、14 大 QEMU 套件与 `pvc03v` 全启动链模型
 - **🔬 硬件架构与原生固件符号字典**：[`docs/S5_HARDWARE_AND_FIRMWARE_ARCH.md`](docs/S5_HARDWARE_AND_FIRMWARE_ARCH.md) — SoC、MMU、MMIO、UPD-v2 48 分区、启动链与已核验固件地址
 - **🛡️ 防变砖安全规范（Safe-Updater v2.1）**：[`safe-updater/docs/SPEC.md`](safe-updater/docs/SPEC.md) — 23 硬锁分区、48 核心保护区与机内硬门禁实现细节
+
+### 本项目专属插件文档（位于 `plugins/` 目录）
+
+- **🎬 视频全能解锁 + MP4 Lite 低码率（`v_patch.s5p` / `mp4l.s5p`）**：[`plugins/VPATCH_MP4L_README.md`](plugins/VPATCH_MP4L_README.md) — 15 槽位自由定制解锁、三表同步低码率 Hook、固件取证与实机红线
+- **🏪 插件商店与机身联网侦察（`lstore.s5p`）**：[`plugins/LSTORE_README.md`](plugins/LSTORE_README.md) — PC/机身端商店用法、冲突检测与 RTOS/NetMW/Linux 联网下载侦察
+- **🎞️ 格式工厂后台转换（`fmtfac.s5p`）**：[`plugins/FMTFAC_README.md`](plugins/FMTFAC_README.md) — 后台文件转换与使用说明
 
 ---
 

@@ -1,4 +1,5 @@
 # Build & output artifacts
+.venv/
 build/
 out/
 qemu/build/

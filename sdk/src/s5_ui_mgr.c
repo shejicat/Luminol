@@ -625,8 +625,13 @@ S5UiHandle s5_ui_register_hud(const S5UiHudSpec *spec) {
 int s5_ui_set_hud_visible(S5UiHandle hud, int visible) {
     if (hud < 0 || (uint32_t)hud >= S5_UI_MAX_HUDS || !s_huds[hud].used)
         return -1;
-    s_huds[hud].visible = visible ? 1u : 0u;
-    ui_commit_now(1);
+    uint8_t nv = visible ? 1u : 0u;
+    if (s_huds[hud].visible == nv)
+        return 0;
+    s_huds[hud].visible = nv;
+    /* Defer EGL commit to Core 0 poll tick (<=50ms): safe from boot init & Core 1 workers! */
+    if (s_loading_owner < 0)
+        g_ui_state.dirty = 1u;
     return 0;
 }
 

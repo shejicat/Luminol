@@ -180,6 +180,11 @@ typedef struct {
     int              (*key_learn_start)(s5_key_learn_cb_fn cb, void *ctx);
     void             (*key_learn_cancel)(void);
     int              (*key_get_last_capture)(S5KeyCaptureInfo *out_cap);
+    /* Local fork tail-appended extensions (guard via api->struct_size >= sizeof(S5CoreApi)) */
+    void             (*gfx_draw_rgba8888)(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *rgba_128aligned);
+    S5UiHandle       (*ui_get_current_page)(void);
+    /* Optional in-camera HTTP(S) download used by lstore.s5p (NULL until firmware downloader is bound) */
+    int32_t          (*net_download_start)(const char *url, uint32_t dest_addr, uint32_t max_len);
 } S5CoreApi;
 
 typedef int  (*s5_plugin_init_fn)(const S5CoreApi *api); /* return 0=ok */
