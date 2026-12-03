@@ -1,5 +1,6 @@
 # Build & output artifacts
 .venv/
+.ota_cache/
 build/
 out/
 qemu/build/
