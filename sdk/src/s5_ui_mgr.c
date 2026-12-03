@@ -125,6 +125,7 @@ static void          *s_dialog_ctx = 0;
 static void         (*s_dialog_cb)(void *ctx, int32_t btn_idx) = 0;
 
 static S5UiHandle     s_mgr_vis_ids[S5_UI_MAX_ITEMS];
+static uint32_t       s_item_count_u32 = 0u; /* exact count (>255 safe; g_ui_state.item_count saturates at 255) */
 static char           s_plg_dlg_msg[S5_UI_DIALOG_MSG_MAX];
 static char           s_key_learn_msg[S5_UI_DIALOG_MSG_MAX];
 static char           s_key_toast_buf[S5_UI_TOAST_MAX];
@@ -498,7 +499,8 @@ void s5_ui_rollback_owner(int32_t owner_slot) {
     for (uint32_t i = 0u; i < S5_UI_MAX_ITEMS; ++i) {
         if (s_items[i].used && s_items[i].owner_slot == (int8_t)owner_slot) {
             s_items[i].used = 0u;
-            if (g_ui_state.item_count > 0u) g_ui_state.item_count--;
+            if (s_item_count_u32 > 0u) s_item_count_u32--;
+            g_ui_state.item_count = (s_item_count_u32 > 255u) ? 255u : (uint8_t)s_item_count_u32;
         }
     }
     for (uint32_t p = 1u; p < S5_UI_MAX_PAGES; ++p) {
@@ -588,7 +590,8 @@ S5UiHandle s5_ui_register_item(S5UiHandle page, const S5UiItemSpec *spec) {
             s_items[i].last_hash = 0u;
             s_items[i].has_hash = 0u;
             s_items[i].spec = *spec;
-            g_ui_state.item_count++;
+            s_item_count_u32++;
+            g_ui_state.item_count = (s_item_count_u32 > 255u) ? 255u : (uint8_t)s_item_count_u32;
             return (S5UiHandle)i;
         }
     }
@@ -599,7 +602,8 @@ int s5_ui_unregister_item(S5UiHandle item) {
     if (item < 0 || (uint32_t)item >= S5_UI_MAX_ITEMS || !s_items[item].used)
         return -1;
     s_items[item].used = 0u;
-    if (g_ui_state.item_count > 0u) g_ui_state.item_count--;
+    if (s_item_count_u32 > 0u) s_item_count_u32--;
+    g_ui_state.item_count = (s_item_count_u32 > 255u) ? 255u : (uint8_t)s_item_count_u32;
     ui_clamp_nav_top();
     if (g_ui_state.visible)
         s5_ui_invalidate();
@@ -2605,6 +2609,7 @@ void s5_ui_init(void) {
     s_ui_cb_depth = 0u;
     s_plg_mgr_cnt = 0u;
     s_plg_mgr_drive = 0u;
+    s_item_count_u32 = 0u;
 #ifndef S5_HOST_TEST
     s_poll_seq = 1u;
     s_last_consumed_seq = 0u;
