@@ -741,7 +741,22 @@ static void test_kv_service(void) {
     ha = s5_kv_open_internal("lut17", 0u);
     assert(s5_kv_get_i32(ha, "k_i32", &v_i32) == S5_KV_OK && v_i32 == -98765);
 
-    /* Strategy A Prune: Disable v_patch (only lut17 in LIST.TXT) -> v_patch scrubbed from RAM AND BOTH A/B slots! */
+    /* Non-destructive disable/re-enable test: if v_patch is temporarily disabled (not opened)
+     * across a reboot while lut17 flushes updates, v_patch's saved KV MUST survive untouched! */
+    s5_kv_init(0u);
+    ha = s5_kv_open_internal("lut17", 0u);
+    assert(s5_kv_set_i32(ha, "lv_sync", 1) == S5_KV_OK);
+    assert(s5_kv_flush() == S5_KV_OK);
+    /* Reboot and re-enable v_patch -> previous values MUST still be present */
+    s5_kv_init(0u);
+    ha = s5_kv_open_internal("lut17", 0u);
+    hb = s5_kv_open_internal("v_patch", 0u);
+    assert(s5_kv_get_i32(ha, "lv_sync", &v_i32) == S5_KV_OK && v_i32 == 1);
+    assert(s5_kv_get_i32(hb, "k_i32", &v_i32) == S5_KV_OK && v_i32 == 42);
+    assert(s5_kv_get_str(hb, "secret", v_str, sizeof(v_str), 0) == S5_KV_OK &&
+           strcmp(v_str, "vpatch_only_payload") == 0);
+
+    /* Explicit Prune API test: calling s5_kv_prune_disabled() manually still scrubs cleanly */
     const char *enabled_only_a[1] = { "lut17.s5p" };
     assert(s5_kv_prune_disabled(enabled_only_a, 1u) == 1);
     assert(g_kv_state.pruned_mods == 1u && g_kv_state.pruned_entries == 2u);

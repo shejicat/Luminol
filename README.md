@@ -66,6 +66,7 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater 防变砖硬门禁*
 
 - **🚀 开发者与 AI Agent 统一入口（推荐先读）**：[`AGENTS.md`](AGENTS.md) — 仓库目录、三层架构、内存简表、8 条红线、构建与测试门禁命令
 - **🤖 本机插件开发权威指南（AI Agent 交接版）**：[`docs/AGENT_PLUGIN_DEV_GUIDE.md`](docs/AGENT_PLUGIN_DEV_GUIDE.md) — 本机已部署工具链路径、S5P1 ABI 门禁、关机清理与按需 Hook 铁律、UI/HUD/持久化实机避坑规范、已验证 V2.90 地址、标准脚手架与自检清单
+- **🎨 插件 UI 视觉与相机交互设计规范**：[`docs/UI_UX_DESIGN_SPEC.md`](docs/UI_UX_DESIGN_SPEC.md) — 松下原厂统一调色板与几何符号体系、`key_register_action` 按键零冲突、六场景显隐矩阵、`960×640` 零遮挡安全区地图、反馈提示与单手人体工学标准
 - **🤝 贡献者指南与 PR 规范**：[`CONTRIBUTING.md`](CONTRIBUTING.md) — 硬件安全准则、代码与 PR 规范、UI 美观度与易用性、内存防泄漏与 L0–L3 自测清单
 - **🔌 写一个新插件（新手实战）**：[`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) — 零字体依赖编译环境、插件完整模板、UI/弹窗/KV API、SD 目录与错误码
 - **⚡ USB-C PTP 零拔卡热加载与实时调试（DevLink）**：[`docs/DEVLINK_USB_PTP.md`](docs/DEVLINK_USB_PTP.md) — `PC (Tether)` 联机配置、Linux udev 免 `sudo` 规则、`s5_dev.py` 命令速查与 `0x9D01..0x9D0B` 协议规范

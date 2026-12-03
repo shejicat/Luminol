@@ -38,7 +38,12 @@
 
 /* Live Rec Quality QID & Screen State RAM addresses (verified in 03_program.bin V2.90) */
 #define VA_LV_DISP_MODE          0x08AA0CA7u /* uint8: 2=Playback, !=2=LiveView/Rec */
-#define VA_UI_STATE              0x08A9288Cu /* uint16: 0x1xxx=LiveView/Q-Menu, 0x3xxx=PB, 0x4/5/7xxx=Menu */
+#define VA_UI_STATE              0x08A9288Cu /* uint16: 0x1xxx=LV, UIQMenu=0x5016/501D/..., 0x3xxx=PB, MainMenu=0x5001/500C/500D/501A/5020+ */
+#define VA_OSD_LV_DISP_STYLE     0x08CC54C1u /* uint8: 0x01/0x03/0x0F/0x10=OSD ON; 0x00/0x0E=clean LV; 0x0D/0x11+=panel/off */
+#define VA_OSD_STATE_BASE        0x0B392E90u /* +0..+2 PB1 menu/overlay flags */
+#define VA_OSD_SCREEN_ID         0x0B392E98u /* uint16: PB1 screen id (0x1001=LV, 0x3001=PB) */
+#define VA_OSD_MOVIE_REC         0x0B3939D8u /* uint8: 1=actively recording video */
+#define VA_OSD_VIDEO_MODE_U8     0x0B397588u /* uint8: bit2 (0x04)=Video dial (Creative Video/S&Q/Video C1-C3); 0=Photo dial */
 #define VA_SYS_FREQ_FLAG         0x08CC59ECu /* uint8: 0=NTSC 59.94Hz, 1=PAL 50Hz */
 #define VA_QID_CINE24_FLAG       0x08CC59E6u /* uint8: 1=Cinema 24.00Hz mode */
 #define VA_QID_CINE24_VAL        0x08CC5A06u /* uint16: active QID in 24.00Hz */
@@ -293,6 +298,26 @@ static uint32_t   s_rc74c_hits   = 0u;
 
 static char s_log[LOG_BUF_BYTES];
 static char s_hud_txt[48];
+
+/* Live HUD diagnostic transition ring (dumped in VPAT.LOG for exact HW verification) */
+#define HUD_HIST_MAX 16u
+typedef struct {
+    uint16_t ui;
+    uint16_t pb1_scr;
+    uint8_t  dm;
+    uint8_t  lv_disp;
+    uint8_t  vid;
+    uint8_t  rec;
+    uint8_t  f0;
+    uint8_t  f1;
+    uint8_t  f2;
+    uint8_t  drew;
+} VpHudSnap;
+static VpHudSnap s_hud_hist[HUD_HIST_MAX];
+static uint32_t  s_hud_hist_n    = 0u;
+static uint16_t  s_last_non_lv_ui = 0u;
+static uint8_t   s_last_lv_disp   = 0u;
+static uint8_t   s_last_vid_flag  = 0u;
 
 /* ============================ low-level helpers ============================ */
 
@@ -942,20 +967,92 @@ static void vp_hook_power_off(void)
 
 /* =============================== LiveView HUD ============================== */
 
+/* Exact Q-Menu screen ID classification (verified on real DC-S5 V2.90 hardware via VPAT.LOG
+ * + 03_program @ 0x068B5922..0x068B5986 & UIQMenu.c & 05_postboot1 @ 0x0737C9BC):
+ *   - 4x3 Tile Q-Menu (0x068B5922 8-way switch): 0x70C4..0x70C7, 0x70D5..0x70D8 (HW-proven 0x70C5!)
+ *   - Legacy/Classic Q-Menu (UIQMenu.c):         0x5002..0x501F (excl. Main Menu 0x500C/0x500D/0x501A)
+ *                                                plus low IDs 0x001B / 0x001C / 0x001D.
+ *   - Main Menu (0x5001/500C/500D/501A/5020+, 0x0001), Playback (0x3xxx), and all other
+ *     Setup/Dialogs (0x4xxx/0x6xxx/0x7xxx) remain strictly hidden. */
+static int vp_is_qmenu_screen(uint16_t scr)
+{
+    if ((scr >= 0x70C4u && scr <= 0x70C7u) ||
+        (scr >= 0x70D5u && scr <= 0x70D8u))
+        return 1;
+    if (scr >= 0x5002u && scr <= 0x501Fu) {
+        if (scr == 0x500Cu || scr == 0x500Du || scr == 0x501Au)
+            return 0;
+        return 1;
+    }
+    if (scr == 0x001Bu || scr == 0x001Cu || scr == 0x001Du)
+        return 1;
+    return 0;
+}
+
+static int vp_is_main_or_setup_screen(uint16_t scr)
+{
+    uint16_t hi;
+    if (vp_is_qmenu_screen(scr))
+        return 0;
+    hi = (uint16_t)(scr & 0xF000u);
+    if (scr == 0x5001u || scr == 0x500Cu || scr == 0x500Du || scr == 0x501Au ||
+        (scr >= 0x5020u && scr <= 0x5FFFu))
+        return 1;
+    if (hi == 0x3000u || hi == 0x4000u || hi == 0x6000u || hi == 0x7000u)
+        return 1;
+    return 0;
+}
+
+static void vp_hud_record(uint16_t ui, uint16_t pb1_scr, uint8_t dm, uint8_t lv_disp,
+                          uint8_t vid, uint8_t rec, uint8_t f0, uint8_t f1, uint8_t f2,
+                          uint8_t drew)
+{
+    uint32_t idx;
+    if (s_hud_hist_n > 0u) {
+        const VpHudSnap *prev = &s_hud_hist[(s_hud_hist_n - 1u) % HUD_HIST_MAX];
+        if (prev->ui == ui && prev->pb1_scr == pb1_scr && prev->dm == dm &&
+            prev->lv_disp == lv_disp && prev->vid == vid && prev->rec == rec &&
+            prev->f0 == f0 && prev->f1 == f1 && prev->f2 == f2 && prev->drew == drew)
+            return;
+    }
+    idx = s_hud_hist_n % HUD_HIST_MAX;
+    s_hud_hist[idx].ui      = ui;
+    s_hud_hist[idx].pb1_scr = pb1_scr;
+    s_hud_hist[idx].dm      = dm;
+    s_hud_hist[idx].lv_disp = lv_disp;
+    s_hud_hist[idx].vid     = vid;
+    s_hud_hist[idx].rec     = rec;
+    s_hud_hist[idx].f0      = f0;
+    s_hud_hist[idx].f1      = f1;
+    s_hud_hist[idx].f2      = f2;
+    s_hud_hist[idx].drew    = drew;
+    s_hud_hist_n++;
+}
+
 static void vp_hud_render(void *ctx, int32_t surf_w, int32_t surf_h)
 {
     uint32_t pos = 0u;
     uint32_t cap = (uint32_t)sizeof(s_hud_txt);
     uint8_t  disp_mode;
+    uint8_t  lv_disp;
+    uint8_t  vid_flag;
+    uint8_t  rec_flag;
+    uint8_t  pb1_f0;
+    uint8_t  pb1_f1;
+    uint8_t  pb1_f2;
     uint16_t ui_state;
+    uint16_t pb1_scr;
     uint16_t live_qid;
     uint32_t desc_va;
     int32_t  sw;
     int32_t  sh;
     int32_t  tw;
     int32_t  bw;
+    int32_t  rm;
     int32_t  x;
     int32_t  y;
+    int      is_lv;
+    int      is_qmenu;
     (void)ctx;
 
     if (!s_api || !s_api->gfx_measure_text || !s_api->gfx_fill_rrect || !s_api->gfx_draw_text)
@@ -965,14 +1062,65 @@ static void vp_hud_render(void *ctx, int32_t surf_w, int32_t surf_h)
     if (s_api->ui_is_open && s_api->ui_is_open())
         return;
 
-    /* Only show HUD in LiveView / Q-Menu (0x1xxx); hide in Playback (2 / 0x3xxx)
-     * and Main/Setup Menus (0x4xxx / 0x5xxx / 0x7xxx). ui_state==0 allowed for Unicorn. */
+    /* 1. Read native GUI screen, PB1 OSD state, DISP. overlay style, and Video/Photo mode flags. */
     disp_mode = vp_rd8_va(VA_LV_DISP_MODE);
     ui_state  = vp_rd16_va(VA_UI_STATE);
-    if (disp_mode == 2u)
-        return;
+    lv_disp   = vp_rd8_va(VA_OSD_LV_DISP_STYLE);
+    vid_flag  = vp_rd8_va(VA_OSD_VIDEO_MODE_U8);
+    rec_flag  = vp_rd8_va(VA_OSD_MOVIE_REC);
+    pb1_scr   = vp_rd16_va(VA_OSD_SCREEN_ID);
+    pb1_f0    = vp_rd8_va(VA_OSD_STATE_BASE + 0u);
+    pb1_f1    = vp_rd8_va(VA_OSD_STATE_BASE + 1u);
+    pb1_f2    = vp_rd8_va(VA_OSD_STATE_BASE + 2u);
+
+    s_last_lv_disp  = lv_disp;
+    s_last_vid_flag = vid_flag;
     if (ui_state != 0u && (ui_state & 0xF000u) != 0x1000u)
+        s_last_non_lv_ui = ui_state;
+
+    /* 2. Hide in Playback / Auto-Review. */
+    if (disp_mode == 2u) {
+        vp_hud_record(ui_state, pb1_scr, disp_mode, lv_disp, vid_flag, rec_flag, pb1_f0, pb1_f1, pb1_f2, 0u);
         return;
+    }
+
+    /* 3. Video mode only: hide in Photo modes (iA/P/A/S/M) unless actively recording video.
+     *    ui_state == 0 is allowed for Unicorn offline verification harness. */
+    if (ui_state != 0u && (vid_flag & 0x04u) == 0u && rec_flag != 1u) {
+        vp_hud_record(ui_state, pb1_scr, disp_mode, lv_disp, vid_flag, rec_flag, pb1_f0, pb1_f1, pb1_f2, 0u);
+        return;
+    }
+
+    /* 4. Allow ONLY LiveView/Rec (0x1xxx) and verified Q-Menu screens (checking BOTH
+     *    03_program VA_UI_STATE and 05_postboot1 VA_OSD_SCREEN_ID, while rejecting any
+     *    Main Menu / Setup / Playback screen on either layer). */
+    if (vp_is_main_or_setup_screen(ui_state) || vp_is_main_or_setup_screen(pb1_scr)) {
+        vp_hud_record(ui_state, pb1_scr, disp_mode, lv_disp, vid_flag, rec_flag, pb1_f0, pb1_f1, pb1_f2, 0u);
+        return;
+    }
+    is_qmenu = (vp_is_qmenu_screen(ui_state) || vp_is_qmenu_screen(pb1_scr));
+    is_lv    = ((ui_state == 0u && pb1_scr == 0u) ||
+                (ui_state & 0xF000u) == 0x1000u ||
+                (pb1_scr  & 0xF000u) == 0x1000u);
+    if (!is_lv && !is_qmenu) {
+        vp_hud_record(ui_state, pb1_scr, disp_mode, lv_disp, vid_flag, rec_flag, pb1_f0, pb1_f1, pb1_f2, 0u);
+        return;
+    }
+
+    /* 5. Follow DISP. button in LiveView (verified via 0x066B5248 -> 0x06F15F0C [0x01,0x00,0x0D,0x11]
+     *    & 0x066B52F6 level-gauge toggle):
+     *      - Official OSD VISIBLE: 0x01 (Mon w/ info), 0x03 (Mon w/ info+level),
+     *                              0x0F (VF-style w/ info), 0x10 (VF-style w/ info+level).
+     *      - Official OSD HIDDEN:  0x00 / 0x0E (Clean LiveView), 0x0D (Ctrl Panel), 0x11+ (Mon Off).
+     *    In Q-Menu, official Q-Menu controls are visible so badge stays shown. */
+    if (is_lv && !is_qmenu && (ui_state != 0u || pb1_scr != 0u)) {
+        if (lv_disp != 0x01u && lv_disp != 0x03u && lv_disp != 0x0Fu && lv_disp != 0x10u) {
+            vp_hud_record(ui_state, pb1_scr, disp_mode, lv_disp, vid_flag, rec_flag, pb1_f0, pb1_f1, pb1_f2, 0u);
+            return;
+        }
+    }
+
+    vp_hud_record(ui_state, pb1_scr, disp_mode, lv_disp, vid_flag, rec_flag, pb1_f0, pb1_f1, pb1_f2, 1u);
 
     live_qid = vp_read_live_qid();
     desc_va  = vp_lookup_qid_desc(live_qid);
@@ -1040,16 +1188,22 @@ static void vp_hud_render(void *ctx, int32_t surf_w, int32_t surf_h)
     bw = tw + 18;
     if (bw < 60)
         bw = 60;
-    x = sw - bw - 14;
+    rm = (sw >= 1000) ? 28 : 24;
+    x  = sw - bw - rm;
     if (x < 8)
         x = 8;
-    /* Bottom-right open gap: above Q-Menu bottom bar & LiveView bottom strip,
-     * clear of the 4x3 Q-Menu tiles (y = 474..500 on 640p LCD). */
-    y = sh - 166;
-    if (y < 60)
-        y = 60;
-    s_api->gfx_fill_rrect(x, y, bw, 26, 6, 0xF0AD14E8u);
-    s_api->gfx_fill_rrect(x + 2, y + 2, bw - 4, 22, 4, 0x101218E6u);
+    /* Shared zero-overlap gap in BOTH LiveView and Q-Menu:
+     * On 960x640 LCD: y = 492..518, centered inside the pure black strip between
+     * Q-Menu 4x3 tiles (~476..486) and bottom selector box (~525..532), and clear
+     * above LiveView exposure/timer strip (~535..640). Scales proportionally on EVF/HDMI. */
+    y = (sh * 492) / 640;
+    if (y < 68)
+        y = 68;
+    if (y + 26 > sh - 72)
+        y = sh - 98;
+    /* Design tokens (UI_UX_DESIGN_SPEC): 1px Lumix Amber border + 78% black pill */
+    s_api->gfx_fill_rrect(x, y, bw, 26, 5, 0xF0AD14CCu);
+    s_api->gfx_fill_rrect(x + 1, y + 1, bw - 2, 24, 4, 0x000000C8u);
     s_api->gfx_draw_text(x + (bw - tw) / 2, y + 3, 1u, S5_UI_COL_WHITE, s_hud_txt);
 }
 
@@ -1310,7 +1464,7 @@ static void vp_fmt_probe_count(void *ctx, char *buf, uint32_t cap)
 
 static void vp_fmt_version(void *ctx, char *buf, uint32_t cap)
 {
-    static const char k_ver[] = "V2.2.0";
+    static const char k_ver[] = "V2.2.6";
     uint32_t i = 0u;
     (void)ctx;
     if (!buf || cap == 0u)
@@ -1330,7 +1484,7 @@ static uint32_t vp_build_log(void)
     uint32_t cap = LOG_BUF_BYTES;
     uint32_t i;
 
-    pos = vp_put_str(s_log, cap, pos, "VPAT V2.2.0 anc=");
+    pos = vp_put_str(s_log, cap, pos, "VPAT V2.2.6 anc=");
     pos = vp_put_u32(s_log, cap, pos, s_anchors_ok);
     pos = vp_put_str(s_log, cap, pos, "/13 slots=");
     pos = vp_put_u32(s_log, cap, pos, s_slot_count_used);
@@ -1342,6 +1496,12 @@ static uint32_t vp_build_log(void)
     pos = vp_put_u32(s_log, cap, pos, (uint32_t)vp_rd8_va(VA_LV_DISP_MODE));
     pos = vp_put_str(s_log, cap, pos, " ui=");
     pos = vp_put_hex32(s_log, cap, pos, (uint32_t)vp_rd16_va(VA_UI_STATE));
+    pos = vp_put_str(s_log, cap, pos, " nui=");
+    pos = vp_put_hex32(s_log, cap, pos, (uint32_t)s_last_non_lv_ui);
+    pos = vp_put_str(s_log, cap, pos, " disp=");
+    pos = vp_put_u32(s_log, cap, pos, (uint32_t)s_last_lv_disp);
+    pos = vp_put_str(s_log, cap, pos, " vid=");
+    pos = vp_put_u32(s_log, cap, pos, (uint32_t)s_last_vid_flag);
     pos = vp_put_str(s_log, cap, pos, " qid=");
     pos = vp_put_hex32(s_log, cap, pos, (uint32_t)vp_read_live_qid());
     pos = vp_put_str(s_log, cap, pos, " hits=");
@@ -1354,6 +1514,34 @@ static uint32_t vp_build_log(void)
     for (i = 0u; i < PHYS_SLOT_COUNT; ++i) {
         pos = vp_put_str(s_log, cap, pos, " ");
         pos = vp_put_hex32(s_log, cap, pos, (uint32_t)s_phys_cur_qid[i]);
+    }
+    pos = vp_put_str(s_log, cap, pos, "\nhud:");
+    {
+        uint32_t cnt = (s_hud_hist_n < HUD_HIST_MAX) ? s_hud_hist_n : HUD_HIST_MAX;
+        uint32_t st  = (s_hud_hist_n > HUD_HIST_MAX) ? (s_hud_hist_n - HUD_HIST_MAX) : 0u;
+        for (i = 0u; i < cnt; ++i) {
+            const VpHudSnap *hs = &s_hud_hist[(st + i) % HUD_HIST_MAX];
+            pos = vp_put_str(s_log, cap, pos, "\n  ui=");
+            pos = vp_put_hex32(s_log, cap, pos, (uint32_t)hs->ui);
+            pos = vp_put_str(s_log, cap, pos, " p=");
+            pos = vp_put_hex32(s_log, cap, pos, (uint32_t)hs->pb1_scr);
+            pos = vp_put_str(s_log, cap, pos, " f=");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->f0);
+            pos = vp_put_str(s_log, cap, pos, ",");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->f1);
+            pos = vp_put_str(s_log, cap, pos, ",");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->f2);
+            pos = vp_put_str(s_log, cap, pos, " d=");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->lv_disp);
+            pos = vp_put_str(s_log, cap, pos, " v=");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->vid);
+            pos = vp_put_str(s_log, cap, pos, " r=");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->rec);
+            pos = vp_put_str(s_log, cap, pos, " dm=");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->dm);
+            pos = vp_put_str(s_log, cap, pos, " dr=");
+            pos = vp_put_u32(s_log, cap, pos, (uint32_t)hs->drew);
+        }
     }
     pos = vp_put_str(s_log, cap, pos, "\n");
 
@@ -1729,7 +1917,7 @@ int s5_plugin_init(const S5CoreApi *api)
         }
     }
 
-    /* 4) LiveView top-right HUD badge (hidden while Lite is OFF). */
+    /* 4) LiveView + Q-Menu bottom-right zero-overlap HUD badge (hidden while Lite is OFF). */
     {
         static const S5UiHudSpec hud_spec = {
             FOURCC_VPAT, "低码率状态", 250u, 0u, 0,
@@ -1744,6 +1932,6 @@ int s5_plugin_init(const S5CoreApi *api)
     s_rc74c_slot_idx = 0u;
 
     api->trace_push('V');
-    api->log_str("[v_patch] V2.2.0 ready (15-slot sorted + on-demand Lite)\n");
+    api->log_str("[v_patch] V2.2.6 ready (15-slot sorted + TileQMenu 0x70C4-C7/D5-D8 + DISP)\n");
     return 0;
 }

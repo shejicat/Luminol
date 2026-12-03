@@ -405,10 +405,9 @@ int s5_plugin_mgr_load_list(void) {
         }
     }
 
-    /* STRICT EXPLICIT-ONLY: No LIST.TXT -> load 0 plugins & prune all non-system mod data! */
+    /* STRICT EXPLICIT-ONLY: No LIST.TXT -> load 0 plugins (preserve existing KV on SD!) */
     if (found_drv < 0) {
         g_plugin_ledger.list_found = 0u;
-        (void)s5_kv_prune_disabled(0, 0u);
         return 0;
     }
 
@@ -466,9 +465,11 @@ int s5_plugin_mgr_load_list(void) {
         enabled_ptrs[idx] = g_plugin_ledger.records[idx].name;
     }
 
-    /* Strategy A: Immediately delete all saved user data for mods NOT listed in LIST.TXT
-     * (and atomically scrub both A/B slots on SD) BEFORE plugins run s5_plugin_init()! */
-    (void)s5_kv_prune_disabled(enabled_ptrs, g_plugin_ledger.listed_count);
+    /* Non-destructive plugin toggle: do NOT auto-prune KV namespaces of plugins that
+     * are temporarily commented out in LIST.TXT (e.g. toggling via Global Settings ->
+     * Plugin List or switching mutually exclusive plugins like lut17 <-> spktr).
+     * Saved user settings stay intact in S5_UD_A/B.BIN so re-enabling works immediately. */
+    (void)enabled_ptrs;
 
     /* Pass 2: Load, relocate, verify, and initialize each listed plugin in exact LIST.TXT order */
     plg_reset_arenas();

@@ -82,6 +82,7 @@ python3 tools/check_docs.py
 | If your task is... | Read ONLY this doc |
 | :--- | :--- |
 | Onboarding an external AI agent or local Windows plugin dev & deploy (authoritative fork guide) | [`docs/AGENT_PLUGIN_DEV_GUIDE.md`](docs/AGENT_PLUGIN_DEV_GUIDE.md) |
+| Designing or auditing plugin UI, HUD layout, color/symbol tokens, keybindings, visibility states & ergonomics | [`docs/UI_UX_DESIGN_SPEC.md`](docs/UI_UX_DESIGN_SPEC.md) |
 | Writing or debugging a `.s5p` plugin / UI / KV / `LIST.TXT` (official baseline) | [`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) |
 | Local custom video unlock + MP4 Lite low-bitrate plugin (`v_patch.s5p` / `mp4l.s5p`) | [`plugins/VPATCH_MP4L_README.md`](plugins/VPATCH_MP4L_README.md) |
 | Format Factory background converter plugin (`fmtfac.s5p`) | [`plugins/FMTFAC_README.md`](plugins/FMTFAC_README.md) |

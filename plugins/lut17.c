@@ -23,6 +23,10 @@
 #include <arm_neon.h>
 
 #define ADDR_LIVE_CLOCK        0x08AA047Au /* Verified 0x06795EBE: u16 yr, u8 mon,day,hr,min,sec */
+#define ADDR_UI_SCREEN_ID      0x08A9288Cu /* Verified 0x066C1982: u16 native GUI screen ID */
+#define ADDR_LV_DISP_STYLE     0x08CC54C1u /* Verified 0x066B5248: 0x01/03/0F/10=OSD ON; 0x00/0E=clean; 0x0D/11+=panel/off */
+#define ADDR_OSD_MOVIE_REC     0x0B3939D8u /* Verified PB1: u8 1=actively recording video */
+#define ADDR_OSD_VIDEO_MODE_U8 0x0B397588u /* Verified PB1: u8 bit2 (0x04)=Creative Video/S&Q/Video C1-C3 */
 
 #define FOURCC_LUT17           0x3731544Cu /* "LT17" */
 
@@ -186,7 +190,7 @@ static int32_t          s_mode        = 1;   /* 0=OFF, 1..s_catalog_cnt = active
 static int32_t          s_strength    = 100; /* 0..100% */
 static int32_t          s_dither      = 1;   /* 2x2 Bayer ordered dithering */
 static int32_t          s_all_styles  = 1;   /* 1=all photo styles, 0=V-Log & Custom 1..10 only */
-static int32_t          s_lv_sync     = 0;   /* Optional Live View ISP 0xBEEF sync (default OFF) */
+static int32_t          s_lv_sync     = 1;   /* Live View ISP 0xBEEF sync (default ON for instant preview) */
 static int32_t          s_stamp_fmt   = 0;   /* 0=OFF, 1..6 = Retro Quartz Red Date Stamp format */
 static int32_t          s_stamp_size  = 1;   /* 0=Small, 1=Medium(default), 2=Large */
 static int32_t          s_smp_en      = 1;   /* 3-Core SMP multi-threading (toggleable for A/B) */
@@ -588,7 +592,24 @@ static void rebuild_active_lut(void) {
  * Optional Live View ISP 3D-LUT Hardware Sync (via common/s5_lv_lut.h)
  * ============================================================================ */
 
+/* Photo-only gate: lut17 bakes still JPEGs only (does not bake MP4/MOV video),
+ * so suppress LiveView LUT preview, HUD badge, and Fn picker hotkey in Video mode / REC. */
+static int lut17_is_video_mode(void) {
+#ifdef S5_HOST_TEST
+    return 0;
+#else
+    uint16_t ui_scr = *(const volatile uint16_t *)(uintptr_t)ADDR_UI_SCREEN_ID;
+    if (ui_scr == 0u)
+        return 0; /* Keep Unicorn offline harness unblocked */
+    uint8_t vid = *(const volatile uint8_t *)(uintptr_t)ADDR_OSD_VIDEO_MODE_U8;
+    uint8_t rec = *(const volatile uint8_t *)(uintptr_t)ADDR_OSD_MOVIE_REC;
+    return ((vid & 0x04u) != 0u || rec == 1u) ? 1 : 0;
+#endif
+}
+
 static int lv_lut_should_enable(uint32_t style) {
+    if (lut17_is_video_mode())
+        return 0;
     return s_lv_sync && s_enabled && s_mode != MODE_OFF &&
            s_strength > 0 && s_beef_ready &&
            s5_lv_lut_beef_valid(&s_lv) &&
@@ -3969,9 +3990,15 @@ static int lut17_lv_style_gate(uint32_t style) {
 
 static void lut17_lv_lut_apply_hook(uint32_t slot, uint32_t lcd_en, uint32_t hdmi_en) {
     uint32_t style = s5_lv_read_photo_style(&s_lv);
+    int want = lv_lut_should_enable(style);
     int suppress_pb = (s_enabled && s_lut_ready && s_strength > 0);
+    /* Force clean hardware LUT flush across Photo <-> Video mode transitions */
+    if (want && !s_lv.applied)
+        s_lv.pending_dirty = 1u;
+    else if (!want && s_lv.applied)
+        s_lv.pending_disable = 1u;
     s5_lv_lut_on_apply(&s_lv, slot, lcd_en, hdmi_en,
-                       lv_lut_should_enable(style), suppress_pb, s_next_lv_apply);
+                       want, suppress_pb, s_next_lv_apply);
 }
 
 /* Safe manual diagnostic log writer (strict FAT32 8.3: A:\LUT17.LOG, B:\ fallback).
@@ -4376,6 +4403,7 @@ static void lut17_picker_select_row(uint32_t row) {
         set_mode(0, 0);
     } else {
         s_enabled = 1;
+        s_lv_sync = 1; /* Ensure live ISP 3D-LUT preview activates immediately from Quick Picker */
         set_mode(0, (int32_t)row);
     }
     lut17_sync_picker_scroll(row);
@@ -4426,6 +4454,19 @@ static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
     if (!s_enabled || !s_lut_ready || s_mode <= 0)
         return;
 
+#ifndef S5_HOST_TEST
+    /* Follow DISP. button in LiveView: hide badge whenever official OSD info is hidden
+     * (0x00/0x0E clean LiveView, 0x0D Control Panel, 0x11+ Monitor Off).
+     * Allow ui_scr == 0 for Unicorn offline verification harness. */
+    {
+        uint16_t ui_scr  = *(const volatile uint16_t *)(uintptr_t)ADDR_UI_SCREEN_ID;
+        uint8_t  lv_disp = *(const volatile uint8_t  *)(uintptr_t)ADDR_LV_DISP_STYLE;
+        if (ui_scr != 0u &&
+            lv_disp != 0x01u && lv_disp != 0x03u && lv_disp != 0x0Fu && lv_disp != 0x10u)
+            return;
+    }
+#endif
+
     char badge[48];
     uint32_t pos = 0u;
     str_append(badge, &pos, sizeof(badge), "LUT | ");
@@ -4443,16 +4484,17 @@ static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
     int32_t tw = s_api->gfx_measure_text(1u, badge);
     if (tw > max_tw) tw = max_tw;
 
-    int32_t pill_h = 34;
+    /* Raised above bottom-left audio/microphone level meter (640p: y=472..502, >=20px clear gap) */
+    int32_t pill_h = 30;
     int32_t pill_w = 28 + tw + 12;
     int32_t px = 24;
-    int32_t py = (surf_h >= 240) ? (surf_h - 114) : 12;
+    int32_t py = (surf_h >= 240) ? ((surf_h * 472) / 640) : 12;
     if (py < 12) py = 12;
 
-    s_api->gfx_fill_rrect(px - 1, py - 1, pill_w + 2, pill_h + 2, 18, 0xFFFFFF30u);
-    s_api->gfx_fill_rrect(px, py, pill_w, pill_h, 17, 0x0B0D12BAu);
-    s_api->gfx_fill_rrect(px + 12, py + 13, 8, 8, 4, 0xF0AD14FFu);
-    lut17_draw_text_trunc(px + 28, py + 7, 1u, S5_UI_COL_WHITE, max_tw, 0, badge);
+    s_api->gfx_fill_rrect(px - 1, py - 1, pill_w + 2, pill_h + 2, 16, 0xFFFFFF30u);
+    s_api->gfx_fill_rrect(px, py, pill_w, pill_h, 15, 0x0B0D12BAu);
+    s_api->gfx_fill_rrect(px + 12, py + 11, 8, 8, 4, 0xF0AD14FFu);
+    lut17_draw_text_trunc(px + 28, py + 5, 1u, S5_UI_COL_WHITE, max_tw, 0, badge);
 }
 
 static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
@@ -4576,6 +4618,8 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
 }
 
 static int lut17_is_live_shooting(void) {
+    if (lut17_is_video_mode())
+        return 0;
     if (s_api) {
         if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, is_live_shooting_view) +
                                              sizeof(s_api->is_live_shooting_view)) &&
@@ -4701,6 +4745,10 @@ static int lut17_on_picker_action(void *ctx, const S5KeyEvent *ev) {
 
 static int lut17_on_phys_key(void *ctx, const S5KeyEvent *ev) {
     if (!ev) return S5_KEY_PASS;
+    if (lut17_is_video_mode()) {
+        s_picker_open = 0u;
+        return S5_KEY_PASS;
+    }
     if (!s_picker_open) {
         if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
             s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_action_get_binding) + sizeof(s_api->key_action_get_binding)) &&
