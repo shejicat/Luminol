@@ -54,7 +54,7 @@
 **最佳首发候选（按风险从低到高）**：
 1. `08_postboot4`（131 KB 纯数据表，头部 `LOAD` + 偏移表）—— 无代码，替换风险最低，用来验证打包/刷写/救援全链路；
 2. `09_postboot5`（917 KB NetMW）—— **网络中间件**。替换它 = "机身联网下载/协议栈"完全变成你自己的代码，
-   而 RTOS 侧一行不动（RTOS↔NetMW 是 NLW 通道，见 [`plugins/LSTORE_README.md`](../plugins/LSTORE_README.md)）；
+   而 RTOS 侧一行不动（RTOS↔NetMW 通过 NLW 通道通信）；
 3. `rc_code` / `nr_code` / `hm_c_prog` / `hr_c_prog`（各 64 KB 代码）—— 小而独立，适合做"算法层自研"的落点。
 
 ### Route E：算法自研、硬件层借用官方 —— **当前架构已覆盖 90%**
@@ -91,5 +91,4 @@
 ## 四、事实来源
 - 分区体量：`build/safe_updater_unpacked/component_table_48.bin`（48 × 92 B 表，name/off/size/iv/sha256）
 - 分区内容：`build/recon/*.bin`（用 `pack_from_safe_updater.mjs --unpack --indices` 解出的明文）
-- 网络链证据：[`plugins/LSTORE_README.md`](../plugins/LSTORE_README.md)
 - 打包/闸门能力：`tools/pack_from_safe_updater.mjs`、`safe-updater/tools/verify_s5_v29_flash_safety.mjs --strict`

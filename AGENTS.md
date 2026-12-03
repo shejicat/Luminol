@@ -84,7 +84,6 @@ python3 tools/check_docs.py
 | Onboarding an external AI agent or local Windows plugin dev & deploy (authoritative fork guide) | [`docs/AGENT_PLUGIN_DEV_GUIDE.md`](docs/AGENT_PLUGIN_DEV_GUIDE.md) |
 | Writing or debugging a `.s5p` plugin / UI / KV / `LIST.TXT` (official baseline) | [`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) |
 | Local custom video unlock + MP4 Lite low-bitrate plugin (`v_patch.s5p` / `mp4l.s5p`) | [`plugins/VPATCH_MP4L_README.md`](plugins/VPATCH_MP4L_README.md) |
-| Plugin store (`lstore.s5p` / `tools/lstore.py`) & in-camera net download recon | [`plugins/LSTORE_README.md`](plugins/LSTORE_README.md) |
 | Format Factory background converter plugin (`fmtfac.s5p`) | [`plugins/FMTFAC_README.md`](plugins/FMTFAC_README.md) |
 | Offline ARMv7 execution audit of a `.s5p` (no QEMU needed) | [`tools/unicorn_verify.py`](tools/unicorn_verify.py) |
 | Evaluating 48-partition firmware architecture routes (Route A/B/C/E) | [`docs/FIRMWARE_ROUTES.md`](docs/FIRMWARE_ROUTES.md) |

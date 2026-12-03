@@ -574,7 +574,6 @@ def main() -> None:
             "v_patch.s5p\n"
             "# Local custom plugins (uncomment to enable in Luminol):\n"
             "# fmtfac.s5p\n"
-            "# lstore.s5p\n"
             "# mp4l.s5p  (already merged into v_patch.s5p V2.2.0; do NOT enable both!)\n"
             "# Optional / custom suite plugins (uncomment to enable in Luminol):\n"
             "# wfm.s5p\n"

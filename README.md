@@ -82,7 +82,6 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater 防变砖硬门禁*
 ### 本项目专属插件文档（位于 `plugins/` 目录）
 
 - **🎬 视频全能解锁 + MP4 Lite 低码率（`v_patch.s5p` / `mp4l.s5p`）**：[`plugins/VPATCH_MP4L_README.md`](plugins/VPATCH_MP4L_README.md) — 15 槽位自由定制解锁、三表同步低码率 Hook、固件取证与实机红线
-- **🏪 插件商店与机身联网侦察（`lstore.s5p`）**：[`plugins/LSTORE_README.md`](plugins/LSTORE_README.md) — PC/机身端商店用法、冲突检测与 RTOS/NetMW/Linux 联网下载侦察
 - **🎞️ 格式工厂后台转换（`fmtfac.s5p`）**：[`plugins/FMTFAC_README.md`](plugins/FMTFAC_README.md) — 后台文件转换与使用说明
 
 ---

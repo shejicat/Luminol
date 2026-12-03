@@ -410,7 +410,6 @@ SD 卡根目录 (A:\ 或 B:\)
 | 参考视频解锁 + 低码率编码器 Hook + HUD 实战 | [`plugins/v_patch.c`](../plugins/v_patch.c)、[`plugins/VPATCH_MP4L_README.md`](../plugins/VPATCH_MP4L_README.md) |
 | 参考多模块 Hook + 参数调校 + 实时诊断插件 | [`plugins/flash.c`](../plugins/flash.c)、[`docs/FLASH_PLUGIN_GUIDE.md`](FLASH_PLUGIN_GUIDE.md) |
 | 参考后台 Core 1 μITRON 线程 + FS Hook + 弹窗 | [`plugins/fmtfac.c`](../plugins/fmtfac.c)、[`plugins/FMTFAC_README.md`](../plugins/FMTFAC_README.md) |
-| 参考插件商店（PC 端 + 机身端 + 联网下载侦察） | [`plugins/lstore.c`](../plugins/lstore.c)、[`plugins/LSTORE_README.md`](../plugins/LSTORE_README.md) |
 | 参考 NEON SIMD 图像加速（`S5_ALLOW_NEON`） | [`plugins/lut17.c`](../plugins/lut17.c) |
 
 ---
